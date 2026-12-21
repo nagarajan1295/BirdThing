@@ -30,6 +30,8 @@ import dbus.mainloop.glib
 import dbus.service
 from gi.repository import GLib
 
+import ams
+
 BUS_NAME = "org.bluez"
 ADAPTER_IFACE = "org.bluez.Adapter1"
 DEVICE_IFACE = "org.bluez.Device1"
@@ -372,6 +374,7 @@ class Store:
 
 
 STORE = Store(CFG["keep"])
+MEDIA = ams.Media(log)
 
 # set by main(); lets the HTTP thread re-open a pairing window
 STATE = {"pair_until": 0.0, "set_discoverable": None}
@@ -803,6 +806,11 @@ class AncsClient:
         DIAG["notifying"] = {"notification_source": ns, "data_source": ds}
         if ns and ds:
             log("subscribed: notification source + data source")
+            # now playing goes after ANCS, and can never take it down
+            try:
+                MEDIA.attach(self.bus, chrcs)
+            except Exception as exc:                        # noqa: BLE001
+                log("media attach failed: %s" % exc)
             return
         # Notification Source is the one that delivers events at all; without
         # it the link is useless however healthy it looks.
@@ -824,6 +832,7 @@ class AncsClient:
         if device_path != self.device_path:
             return
         log("phone disconnected")
+        MEDIA.detach()
         self.device_path = None
         self.cp = None
         self.ds_buf = bytearray()
@@ -1057,6 +1066,8 @@ def main():
                 client.on_notification_source(changed["Value"])
             elif uuid == DATA_SOURCE:
                 client.on_data_source(changed["Value"])
+            elif uuid == ams.ENTITY_UPDATE:
+                MEDIA.on_update(changed["Value"])
 
         elif interface == DEVICE_IFACE:
             if changed.get("ServicesResolved"):
@@ -1421,6 +1432,8 @@ class Handler(BaseHTTPRequestHandler):
         path = parts[0]
         if path in ("/api/notifications", "/api/notify", "/"):
             self._send(STORE.snapshot())
+        elif path == "/api/media":
+            self._send(MEDIA.snapshot())
         elif path == "/healthz":
             self._send({"ok": True, "linked": STORE.linked})
         elif path == "/api/settings/set":
