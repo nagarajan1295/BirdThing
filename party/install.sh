@@ -22,5 +22,11 @@ else
     printf 'PARTY_SERVER=%s\nPARTY_PAUSE="%s"\n' "$2" "$3" > /etc/party.env
     systemctl daemon-reload
 fi
+if command -v wireplumber >/dev/null && wireplumber --version | grep -q " 0\.5"; then
+    # every session's WirePlumber, the login screen's included, must leave Bluetooth alone
+    mkdir -p /etc/wireplumber/wireplumber.conf.d
+    install -m 644 wireplumber-no-bluez.conf /etc/wireplumber/wireplumber.conf.d/50-party-no-bluez.conf
+    pkill -x wireplumber || true
+fi
 systemctl enable bluealsa party-agent
 systemctl restart bluealsa party-agent
