@@ -13,6 +13,8 @@ click is detected on its own. The times of all ~20 clicks in a turn are known,
 so the recording is added up at those spacings and the one alignment where they
 all land together is taken.
 """
+import sys
+
 import numpy as np
 
 RATE = 44100
@@ -143,6 +145,8 @@ def analyse(rec, n, rate=RATE):
     for z, t in hits:
         flat = [off - drift * at for off, at, _c in t]
         if not flat or max(flat) - min(flat) > 0.04:
+            print(f"speaker {len(results) + 1} rejected: strength {z:.1f}, rounds "
+                  f"{[round(float(x), 3) for x in flat]}", file=sys.stderr, flush=True)
             results.append(None)
             continue
         results.append({"phase_ms": float(np.mean(flat) % PERIOD_S * 1000),

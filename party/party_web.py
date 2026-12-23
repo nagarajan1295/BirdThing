@@ -93,9 +93,26 @@ def expected_clients():
     return sorted(client_id(s["mac"]) for s in state()["speakers"] if s["enabled"] and s["paired"])
 
 
+SAVED = "/var/lib/party/volumes.json"     # survives a restart in the middle of a test
+
+
+def restore_volumes():
+    """Put back the volumes a test turned down, even if it never finished."""
+    try:
+        with open(SAVED) as f:
+            for c, vol in json.load(f).items():
+                rpc("Client.SetVolume", {"id": c, "volume": vol})
+        os.remove(SAVED)
+    except FileNotFoundError:
+        pass
+    except Exception as e:
+        print("volume restore failed:", e, flush=True)
+
+
 def run_test(mode):
     rng = np.random.default_rng()
     saved = {}
+    restore_volumes()
     try:
         want = expected_clients()
         if not want:
@@ -120,6 +137,8 @@ def run_test(mode):
                 raise RuntimeError("no speaker connected")
             saved = {c: clients[c]["config"]["volume"] for c in ready}
             JOB["latency"] = {c: clients[c]["config"]["latency"] for c in ready}
+            with open(SAVED, "w") as f:
+                json.dump(saved, f)
 
             def mute(only):
                 # silence the others by volume, not mute: a muted client stops streaming, and a
@@ -161,8 +180,7 @@ def run_test(mode):
     finally:
         try:
             _, clients = snap()
-            for c, vol in saved.items():
-                rpc("Client.SetVolume", {"id": c, "volume": vol})
+            restore_volumes()
             for c in clients.values():
                 rpc("Group.SetStream", {"id": c["group"], "stream_id": MAIN_STREAM})
         except Exception as e:
@@ -195,6 +213,10 @@ def analyse_upload(data):
         raise RuntimeError("Could not pick out the clicks. Turn the speakers up or move closer, and try again.")
     off = calib.offsets(results)
     new = {c: before[c] + o for c, o in zip(order, off) if o is not None}
+    if len(heard) < 2:      # nothing to compare with: every setting stays as it is
+        missed = ", ".join(s["name"] for s in state()["speakers"]
+                           if any(c == s["id"] and r is None for c, r in zip(order, results)))
+        return f"Could not hear {missed}, so nothing was changed. Turn it up or move closer to it."
     low = min(new.values())
     lines = []
     for c, r, o in zip(order, results, off):
@@ -211,8 +233,6 @@ def analyse_upload(data):
         else:
             lines.append(f"   two rounds agree within {r['repeat_ms']:.0f} ms ({heard_as} signal)"
                          + (": unsteady, run it once more" if r["repeat_ms"] > 15 else ""))
-    if len(heard) < 2:
-        lines.append("Only one speaker was heard, so nothing could be compared.")
     return "\n".join(lines)
 
 
@@ -282,4 +302,5 @@ class Web(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
+    threading.Timer(5, restore_volumes).start()
     ThreadingHTTPServer(("0.0.0.0", PORT), Web).serve_forever()
