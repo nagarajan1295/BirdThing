@@ -126,9 +126,11 @@ def run_test(mode):
             JOB["latency"] = {c: clients[c]["config"]["latency"] for c in ready}
 
             def mute(only):
+                # silence the others by volume, not mute: a muted client stops streaming, and a
+                # radio that carries two speakers then measures faster than it plays music
                 for c in ready:
                     rpc("Client.SetVolume", {"id": c, "volume": {
-                        "percent": saved[c]["percent"], "muted": only is not None and c != only}})
+                        "percent": saved[c]["percent"] if only in (None, c) else 0, "muted": False}})
 
             if mode == "clicks":     # all together, for judging by ear
                 mute(None)
