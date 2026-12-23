@@ -5,7 +5,7 @@
 set -e
 ROLE=$1
 mkdir -p /opt/party /etc/systemd/system/bluealsa.service.d
-install -m 755 party_agent.py client.sh shairport-nocover.sh /opt/party/
+install -m 755 party_agent.py client.sh shairport-nocover.sh fill.py /opt/party/
 [ -f /opt/party/speakers.json ] || echo '{}' > /opt/party/speakers.json
 install -m 644 party-agent.service 'party-client@.service' /etc/systemd/system/
 install -m 644 bluealsa-party.conf /etc/systemd/system/bluealsa.service.d/party.conf
