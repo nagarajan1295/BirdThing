@@ -3,6 +3,7 @@ Description=House Party snapclient for speaker %i
 After=bluealsa.service snapserver.service
 
 [Service]
+EnvironmentFile=-/etc/party.env
 User=_snapclient
 # instance = MAC without colons; hostID doubles as the snapcast client id so
 # per-speaker latency trims stick. RT priority: the mini also runs Sentry's YOLO.

@@ -1,0 +1,16 @@
+[Unit]
+Description=House Party control page (:1790)
+After=snapserver.service
+
+[Service]
+User=@USER@
+EnvironmentFile=/etc/party.env
+StateDirectory=party
+StateDirectoryMode=0755
+ExecStartPre=/bin/sh -c '[ -p /var/lib/party/calib.fifo ] || mkfifo -m 666 /var/lib/party/calib.fifo; chmod 666 /var/lib/party/calib.fifo'
+ExecStart=/usr/bin/python3 /opt/party/party_web.py
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

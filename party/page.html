@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>House Party</title>
+<style>
+:root{--bg:#f4f4f6;--card:#fff;--fg:#16161a;--dim:#6b6b75;--accent:#5b4bd6;--ok:#1d8a4a}
+@media (prefers-color-scheme:dark){:root{--bg:#0f0f12;--card:#1b1b21;--fg:#eee;--dim:#9a9aa6;--accent:#8f82ff;--ok:#4cc27d}}
+body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.45 -apple-system,system-ui,sans-serif}
+main{max-width:520px;margin:0 auto;padding:16px}
+h1{font-size:1.5rem;margin:.2em 0}
+h2{font-size:1rem;margin:0 0 .5em}
+.card{background:var(--card);border-radius:14px;padding:14px;margin:12px 0}
+.dim{color:var(--dim);font-size:.88rem}
+.ok{color:var(--ok)}
+button{background:var(--accent);color:#fff;border:0;border-radius:10px;padding:10px 14px;font:inherit;margin:4px 6px 4px 0}
+button.plain{background:none;color:var(--dim);padding:4px 0}
+button:disabled{opacity:.5}
+input[type=range]{width:100%;accent-color:var(--accent)}
+pre{white-space:pre-wrap;font:inherit;margin:.6em 0 0}
+</style>
+</head>
+<body><main>
+<h1>House Party</h1>
+<div class="dim" id="now">Loading…</div>
+<div id="speakers"></div>
+<div class="card">
+  <h2>Add a speaker</h2>
+  <div class="dim">Put one speaker in pairing mode (say “Alexa, pair”, or use the Google Home app), then search. Pick the line with the strongest signal.</div>
+  <button id="scan">Search for speakers</button>
+  <div id="found"></div>
+</div>
+<div class="card">
+  <h2>Get them in sync</h2>
+  <div class="dim">1. Pause your music. 2. Start a Voice Memo on your phone. 3. Tap Calibrate and stand next to each speaker when told. 4. Stop the memo, share it to Files, and choose it below.</div>
+  <button id="calibrate">Calibrate</button><button id="clicks">Play test clicks</button>
+  <div id="job" class="dim"></div>
+  <div><input type="file" id="file" accept="audio/*"></div>
+  <pre id="result"></pre>
+</div>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
+let dragging = false, scanUntil = 0;
+
+async function post(path, body) {
+  const r = await fetch(path, {method: 'POST', headers: {'X-Party': '1'}, body});
+  const j = await r.json();
+  if (!r.ok) throw new Error(j.error || r.status);
+  return j;
+}
+const act = (path) => post(path).then(refresh).catch(e => alert(e.message));
+
+function slider(label, value, max, unit, path) {
+  const wrap = el('div');
+  const text = el('div', 'dim', `${label}: ${value}${unit}`);
+  const s = el('input'); s.type = 'range'; s.min = 0; s.max = max; s.value = value;
+  s.setAttribute('aria-label', label);
+  s.oninput = () => { dragging = true; text.textContent = `${label}: ${s.value}${unit}`; };
+  s.onchange = () => { dragging = false; act(path(s.value)); };
+  wrap.append(text, s);
+  return wrap;
+}
+
+function draw(st) {
+  const live = st.speakers.filter(s => s.live).length;
+  $('now').textContent = `AirPlay your music to “House Party”. ${st.playing ? 'Playing now' : 'Idle'} · ${live} of ${st.speakers.length} speakers active.`;
+  $('speakers').replaceChildren(...st.speakers.map(s => {
+    const c = el('div', 'card');
+    c.append(el('h2', '', s.name));
+    const status = !s.paired ? 'Needs pairing again' : s.playing ? 'Playing' : s.connected ? 'Connected' : 'Ready, connects when music starts';
+    c.append(el('div', s.playing ? 'ok' : 'dim', `${status} · driven by ${s.host}`));
+    if (s.live) c.append(
+      slider('Volume', s.volume, 100, '%', v => `/api/volume?id=${s.id}&pct=${v}`),
+      slider('Delay correction (higher plays earlier)', s.latency, 800, ' ms', v => `/api/latency?id=${s.id}&ms=${v}`));
+    const f = el('button', 'plain', 'Forget this speaker');
+    f.onclick = () => confirm(`Forget ${s.name}?`) && act(`/api/forget?host=${encodeURIComponent(s.host)}&mac=${s.mac}`);
+    c.append(f);
+    return c;
+  }));
+  const rows = [];
+  for (const [host, h] of Object.entries(st.hosts)) {
+    if (h.error) { rows.push(el('div', 'dim', `${host} is not answering.`)); continue; }
+    for (const [mac, d] of Object.entries(h.scan.found || {})) {
+      const b = el('button', '', `${d.name} → ${host} (signal ${d.rssi})`);
+      b.onclick = async () => { b.disabled = true; b.textContent = 'Pairing…'; await act(`/api/pair?host=${encodeURIComponent(host)}&mac=${mac}`); };
+      rows.push(b);
+    }
+    if (h.scan.message) rows.push(el('div', 'dim', `${host}: ${h.scan.message}`));
+  }
+  if (Object.values(st.hosts).some(h => h.scan && h.scan.running)) rows.unshift(el('div', 'dim', 'Searching…'));
+  else if (scanUntil && Date.now() > scanUntil && !rows.length) rows.push(el('div', 'dim', 'Nothing found. Is the speaker still in pairing mode?'));
+  $('found').replaceChildren(...rows);
+  $('job').textContent = st.job.message;
+  $('calibrate').disabled = $('clicks').disabled = st.job.busy;
+}
+
+async function refresh() {
+  if (dragging) return;
+  try { draw(await (await fetch('/api/state')).json()); }
+  catch (e) { $('now').textContent = 'Cannot reach the House Party server.'; }
+}
+$('scan').onclick = () => { scanUntil = Date.now() + 5000; act('/api/scan'); };
+$('calibrate').onclick = () => act('/api/calibrate');
+$('clicks').onclick = () => act('/api/clicks');
+$('file').onchange = async e => {
+  const f = e.target.files[0]; if (!f) return;
+  $('result').textContent = 'Listening to your recording…';
+  try { $('result').textContent = (await post('/api/upload', f)).result; }
+  catch (err) { $('result').textContent = err.message; }
+  e.target.value = '';
+  refresh();
+};
+refresh(); setInterval(refresh, 2500);
+</script>
+</body>
+</html>

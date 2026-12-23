@@ -1,8 +1,10 @@
 [Unit]
-Description=House Party agent (AirPlay -> Bluetooth speakers)
+Description=House Party agent (Bluetooth speakers on this machine)
 After=bluetooth.service bluealsa.service snapserver.service
+Wants=bluealsa.service
 
 [Service]
+EnvironmentFile=-/etc/party.env
 ExecStart=/usr/bin/python3 /opt/party/party_agent.py
 Restart=always
 RestartSec=5
