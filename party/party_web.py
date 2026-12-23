@@ -144,12 +144,15 @@ def run_test(mode):
                 JOB["order"] = ready
                 sig = calib.test_signal(len(ready))
                 begin = 0
-                for k, (a, _b) in enumerate(calib.slots(len(ready))):
+                names = {s["id"]: s["name"] for s in state()["speakers"]}
+                for turn, (k, a, _b) in enumerate(calib.slots(len(ready))):
                     cut = int((a - 1) * calib.RATE)
                     sent = feed(out, to_pcm(sig[begin:cut], rng), t0, sent)
                     begin = cut
                     mute(ready[k])
-                    JOB["message"] = f"Speaker {k + 1} of {len(ready)}: go stand next to it and keep recording."
+                    order = [names[ready[x]] for x, _a, _b in calib.slots(len(ready))]
+                    then = f" Next: {order[turn + 1]}." if turn + 1 < len(order) else " Last one."
+                    JOB["message"] = f"Turn {turn + 1} of {len(order)}: stand by {order[turn]}.{then}"
                 sent = feed(out, to_pcm(sig[begin:], rng), t0, sent)
             sent = feed(out, to_pcm(np.zeros(3 * calib.RATE), rng), t0, sent)
         JOB["message"] = ("Done. Stop the recording and upload it below." if mode == "calibrate"
@@ -202,6 +205,11 @@ def analyse_upload(data):
         ms = int(round(new[c] - low))
         rpc("Client.SetLatency", {"id": c, "latency": ms})
         lines.append(f"{name}: was {o:.0f} ms behind the earliest, delay setting now {ms} ms")
+        if r["repeat_ms"] is None:
+            lines.append(f"   heard in one round only ({r['clicks']} clicks): less certain")
+        else:
+            lines.append(f"   two rounds agree within {r['repeat_ms']:.0f} ms ({r['clicks']} clicks)"
+                         + (": unsteady, run it once more" if r["repeat_ms"] > 15 else ""))
     if len(heard) < 2:
         lines.append("Only one speaker was heard, so nothing could be compared.")
     return "\n".join(lines)
