@@ -7,6 +7,11 @@ only (an even 1 s tick cannot tell 427 ms late from 573 ms early). Speakers take
 one continuous recording tells them apart even if it was started late. Where a
 speaker's pattern falls inside the recording's period is its delay; the
 differences between speakers are what snapcast has to compensate.
+
+A click recorded from across the house can be weaker than the room noise, so no
+click is detected on its own. The times of all ~20 clicks in a turn are known,
+so the recording is added up at those spacings and the one alignment where they
+all land together is taken.
 """
 import numpy as np
 
@@ -46,59 +51,103 @@ def wrap(x):
     return (x + PERIOD_S / 2) % PERIOD_S - PERIOD_S / 2
 
 
-def one_turn(times):
-    """(phase_s, mean_time_s, clicks, spread_s) of one turn's hits, or None."""
-    if len(times) < 6:
+BLOCK = 0.004           # coarse search step
+FAR = 3.5               # speakers cannot be further apart than this
+NEED = 3.5              # how far the right alignment must stand out (noise alone stays under 2)
+
+
+def envelope(rec, tpl, rate):
+    """How much each instant sounds like this chirp, relative to its surroundings."""
+    size = 1 << int(np.ceil(np.log2(len(rec) + rate)))
+    spec = np.fft.fft(rec, size) * np.conj(np.fft.fft(tpl, size))
+    spec[size // 2 + 1:] = 0                # analytic signal: |.| is the envelope
+    spec[1:size // 2] *= 2
+    a = np.abs(np.fft.ifft(spec)[:len(rec)])
+    w = rate                                # local noise level, over 1 s
+    total = np.concatenate(([0.0], np.cumsum(a)))
+    lo = np.clip(np.arange(len(a)) - w // 2, 0, len(a))
+    hi = np.clip(lo + w, 0, len(a))
+    floor = (total[hi] - total[lo]) / np.maximum(hi - lo, 1)
+    # capped, so one door bang cannot outvote twenty quiet clicks
+    return np.minimum(a / np.maximum(floor, 1e-12), 12.0)
+
+
+def click_times(k, a, b):
+    """Clicks of one turn, in seconds after the turn's start."""
+    return np.array([rep * PERIOD_S + p - a for rep in range(int(b / PERIOD_S) + 1)
+                     for p in PATTERN if a <= rep * PERIOD_S + p < b])
+
+
+def coarse(env, turns, rate):
+    """(score, s_grid): how well each recording-offset s explains both turns."""
+    d = int(BLOCK * rate)
+    blocks = env[:len(env) // d * d].reshape(-1, d).max(axis=1)
+    blocks = np.maximum(np.maximum(blocks, np.roll(blocks, 1)), np.roll(blocks, -1))
+    step = d / rate
+    s = np.arange(-int(40 / step), len(blocks)) * step      # recording may start late
+    score = np.zeros(len(s))
+    for a, c in turns:
+        for t in c:
+            i = np.round((s + a + t) / step).astype(int)
+            score += np.where((i >= 0) & (i < len(blocks)), blocks[np.clip(i, 0, len(blocks) - 1)], 1.0)
+    return score, s
+
+
+def fine(env, a, c, s0, rate):
+    """(offset_s, time_in_recording_s, clicks that stand out) for one turn."""
+    u = int(round((s0 + a) * rate)) + np.arange(-int(0.04 * rate), int(0.04 * rate))
+    i = u[:, None] + np.round(c * rate).astype(int)[None, :]
+    inside = (i >= 0) & (i < len(env))
+    if inside[len(u) // 2].mean() < 0.6:        # turn mostly outside the recording
         return None
-    # every hit could be any click of the pattern: the right phase is the one most agree on
-    cand = ((times[:, None] - np.array(PATTERN)[None, :]) % PERIOD_S).ravel()
-    centre = cand[int(np.argmax((np.abs(wrap(cand[:, None] - cand[None, :])) < 0.012).sum(axis=1)))]
-    best = wrap(times[:, None] - np.array(PATTERN)[None, :] - centre)
-    best = best[np.arange(len(times)), np.argmin(np.abs(best), axis=1)]
-    keep = np.abs(best) < 0.012
-    if keep.sum() < 6:
-        return None
-    off = best[keep]
-    return (centre + np.median(off), float(times[keep].mean()), int(keep.sum()), float(np.std(off)))
+    v = np.where(inside, env[np.clip(i, 0, len(env) - 1)], 1.0)
+    score = v.sum(axis=1)
+    best = int(np.argmax(score))
+    # an echo can be louder than the direct sound: take the first strong arrival
+    early = max(0, best - int(0.03 * rate))
+    level = np.median(score) + 0.6 * (score[best] - np.median(score))
+    first = early + int(np.argmax(score[early:best + 1] >= level))
+    while first < best and score[first + 1] >= score[first]:
+        first += 1
+    at = u[first] / rate
+    return at - a, at, int((v[first] > 4).sum())
 
 
 def analyse(rec, n, rate=RATE):
-    """[{phase_ms, clicks, spread_ms, repeat_ms, drift_ppm} or None] per speaker."""
-    size = 1 << int(np.ceil(np.log2(len(rec) + rate)))
-    spec = np.fft.rfft(rec, size)
-    turns = []
+    """[{phase_ms, clicks, strength, repeat_ms, drift_ppm} or None] per speaker."""
+    plan = slots(n)
+    envs, turns, found = [], [], []
     for k in range(n):
-        tpl = chirp(k, rate)
-        corr = np.fft.irfft(spec * np.conj(np.fft.rfft(tpl, size)), size)[:len(rec)]
-        energy = np.convolve(rec * rec, np.ones(len(tpl)), mode="full")[len(tpl) - 1:][:len(rec)]
-        score = np.abs(corr) / np.sqrt(np.maximum(energy, 1e-12) * np.sum(tpl * tpl))
-        # weight by loudness so quiet noise that merely correlates does not count
-        strength = np.abs(corr) * score
-        win = rate // 2
-        peaks = []      # (strength, score, time) - best hit per half second
-        for i in range(0, len(rec) - win, win):
-            j = i + int(np.argmax(strength[i:i + win]))
-            peaks.append((strength[j], score[j], j / rate))
-        top = np.percentile([p[0] for p in peaks], 98)
-        times = np.array([t for s, sc, t in peaks if s > 0.15 * top and sc > 0.2])
-        # turns of one speaker are far apart
-        groups = np.split(times, np.where(np.diff(times) > 12)[0] + 1) if len(times) else []
-        groups = sorted(sorted(groups, key=len)[-ROUNDS:], key=lambda g: g[0] if len(g) else 0)
-        turns.append([t for t in map(one_turn, groups) if t])
+        envs.append(envelope(rec, chirp(k, rate), rate))
+        turns.append([(a, click_times(k, a, b)) for j, a, b in plan if j == k])
+        score, s = coarse(envs[k], turns[k], rate)
+        mid = np.median(score)
+        spread = 1.4826 * np.median(np.abs(score - mid)) + 1e-9
+        found.append(((score - mid) / spread, s))
+    # the clearest speaker fixes when the recording started; the rest must be near it
+    ref = max(range(n), key=lambda k: found[k][0].max())
+    s_ref = found[ref][1][int(np.argmax(found[ref][0]))]
+    hits = []
+    for k in range(n):
+        z, s = found[k]
+        z = np.where(np.abs(s - s_ref) < FAR, z, -np.inf)
+        j = int(np.argmax(z))
+        got = [fine(envs[k], a, c, s[j], rate) for a, c in turns[k]] if z[j] > NEED else []
+        hits.append((float(z[j]), [g for g in got if g]))
     # the phone's clock runs slightly off the server's: same rate for every speaker
-    rates = [wrap(t[-1][0] - t[0][0]) / (t[-1][1] - t[0][1]) for t in turns if len(t) > 1]
+    rates = [(t[-1][0] - t[0][0]) / (t[-1][1] - t[0][1]) for _z, t in hits if len(t) > 1]
     drift = float(np.median(rates)) if rates else 0.0
     if abs(drift) > 300e-6:     # no real clock is that wrong: something else moved
         drift = 0.0
     results = []
-    for t in turns:
-        if not t:
+    for z, t in hits:
+        flat = [off - drift * at for off, at, _c in t]
+        if not flat or max(flat) - min(flat) > 0.04:
             results.append(None)
             continue
-        flat = [t[0][0] + wrap(x[0] - t[0][0]) - drift * x[1] for x in t]
         results.append({"phase_ms": float(np.mean(flat) % PERIOD_S * 1000),
-                        "clicks": sum(x[2] for x in t),
-                        "spread_ms": float(np.mean([x[3] for x in t]) * 1000),
+                        "clicks": sum(c for _o, _a, c in t),
+                        "strength": z,
                         "repeat_ms": float((max(flat) - min(flat)) * 1000) if len(t) > 1 else None,
                         "drift_ppm": drift * 1e6})
     return results
@@ -134,5 +183,32 @@ if __name__ == "__main__":
             print(f"measured {g:7.2f} ms  expected {(d - min(delays)) * 1000:7.2f} ms  "
                   f"clicks {r['clicks']} repeat {r['repeat_ms']:.2f} ms drift {r['drift_ppm']:.0f} ppm")
         assert all(abs(g - (d - min(delays)) * 1000) < 2.0 for g, d in zip(got, delays)), "self test failed"
-    assert analyse(rng.normal(0, 0.05, 90 * RATE), 3) == [None] * 3, "noise must not measure"
+    # from across the house: each click far below the noise, echoes, bangs
+    sig = test_signal(2)
+    for seed, level in ((2, 0.012), (3, 0.008)):
+        rng = np.random.default_rng(seed)
+        rec = rng.normal(0, 0.02, len(sig) + 3 * RATE)
+        for k, a, b in slots(2):
+            part = sig[a * RATE:b * RATE] * level * [1.0, 0.8][k]
+            for extra, vol in ((0.0, 1.0), (0.011, 1.3), (0.047, 0.7)):     # echoes, one louder
+                i = int((a + [0.150, 0.380][k] + extra) * (1 + 60e-6) * RATE)
+                rec[i:i + len(part)] += part * vol
+        for i in rng.integers(0, len(rec) - RATE, 40):
+            rec[i:i + 2000] += rng.normal(0, 0.4, 2000)
+        res = analyse(rec[2 * RATE:], 2)
+        assert all(res), ("far speakers not found", level, res)
+        got = offsets(res)
+        print(f"far, level {level}: measured {got[1] - got[0]:.1f} ms (expected 230), "
+              f"strength {res[0]['strength']:.0f}/{res[1]['strength']:.0f}, clicks alone {res[0]['clicks']}/{res[1]['clicks']}")
+        assert abs(got[1] - got[0] - 230) < 4, ("far measurement wrong", res)
+    # a speaker that is not there must not be invented, and noise must not measure
+    rec = rng.normal(0, 0.02, len(sig) + RATE)
+    for k, a, b in slots(2):
+        if k == 0:
+            rec[a * RATE:b * RATE] += sig[a * RATE:b * RATE] * 0.5
+    res = analyse(rec, 2)
+    assert res[0] and res[1] is None, ("silent speaker measured", res)
+    for seed in (4, 5, 6):
+        noise = np.random.default_rng(seed).normal(0, 0.05, 150 * RATE)
+        assert analyse(noise, 2) == [None] * 2, "noise must not measure"
     print("OK")

@@ -148,7 +148,7 @@ def run_test(mode):
                     mute(ready[k])
                     order = [names[ready[x]] for x, _a, _b in calib.slots(len(ready))]
                     then = f" Next: {order[turn + 1]}." if turn + 1 < len(order) else " Last one."
-                    JOB["message"] = f"Turn {turn + 1} of {len(order)}: stand by {order[turn]}.{then}"
+                    JOB["message"] = f"Turn {turn + 1} of {len(order)}: now playing {order[turn]}.{then}"
                 sent = feed(out, to_pcm(sig[begin:], rng), t0, sent)
             sent = feed(out, to_pcm(np.zeros(3 * calib.RATE), rng), t0, sent)
         JOB["message"] = ("Done. Stop the recording and upload it below." if mode == "calibrate"
@@ -188,7 +188,7 @@ def analyse_upload(data):
     results = calib.analyse(np.frombuffer(dec.stdout, "<f4").astype(float), len(order))
     heard = [r for r in results if r]
     if not heard:
-        raise RuntimeError("No test clicks found. Record closer to the speakers and try again.")
+        raise RuntimeError("Could not pick out the clicks. Turn the speakers up or move closer, and try again.")
     off = calib.offsets(results)
     new = {c: JOB["latency"][c] + o for c, o in zip(order, off) if o is not None}
     low = min(new.values())
@@ -201,10 +201,11 @@ def analyse_upload(data):
         ms = int(round(new[c] - low))
         rpc("Client.SetLatency", {"id": c, "latency": ms})
         lines.append(f"{name}: was {o:.0f} ms behind the earliest, delay setting now {ms} ms")
+        heard_as = "strong" if r["strength"] > 20 else "fair" if r["strength"] > 9 else "faint"
         if r["repeat_ms"] is None:
-            lines.append(f"   heard in one round only ({r['clicks']} clicks): less certain")
+            lines.append(f"   heard in one round only ({heard_as} signal): less certain")
         else:
-            lines.append(f"   two rounds agree within {r['repeat_ms']:.0f} ms ({r['clicks']} clicks)"
+            lines.append(f"   two rounds agree within {r['repeat_ms']:.0f} ms ({heard_as} signal)"
                          + (": unsteady, run it once more" if r["repeat_ms"] > 15 else ""))
     if len(heard) < 2:
         lines.append("Only one speaker was heard, so nothing could be compared.")
@@ -263,8 +264,6 @@ class Web(BaseHTTPRequestHandler):
             elif p in ("/api/clicks", "/api/calibrate"):
                 if JOB["busy"]:
                     return self.send(409, {"error": "a test is already running"})
-                if state()["playing"]:
-                    return self.send(409, {"error": "pause your music first"})
                 JOB.update(busy=True, message="Starting…")
                 threading.Thread(target=run_test, args=(p[5:],), daemon=True).start()
             elif p == "/api/upload":
