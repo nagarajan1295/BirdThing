@@ -169,7 +169,9 @@ def scan(seconds):
                 if not p or "RSSI" not in p or p.get("Paired"):
                     continue
                 name = str(p.get("Name", ""))
-                if NAME_OK.search(name):     # never list a neighbour's random device
+                # Audio/Video class only: speakers also advertise a same-named LE beacon
+                audio = (int(p.get("Class", 0)) >> 8) & 0x1F == 0x04
+                if audio and NAME_OK.search(name):     # never list a neighbour's random device
                     SCAN["found"][str(p["Address"])] = {"name": name, "rssi": int(p["RSSI"])}
             time.sleep(1)
         adapter.StopDiscovery()
