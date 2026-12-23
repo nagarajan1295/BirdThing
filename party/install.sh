@@ -9,10 +9,10 @@ install -m 755 party_agent.py client.sh shairport-nocover.sh /opt/party/
 [ -f /opt/party/speakers.json ] || echo '{}' > /opt/party/speakers.json
 install -m 644 party-agent.service 'party-client@.service' /etc/systemd/system/
 install -m 644 bluealsa-party.conf /etc/systemd/system/bluealsa.service.d/party.conf
+mkdir -p /etc/systemd/system/party-agent.service.d
+install -m 644 central-role.conf /etc/systemd/system/party-agent.service.d/
 if [ "$ROLE" = server ]; then
     install -m 644 party_web.py calib.py page.html /opt/party/
-    mkdir -p /etc/systemd/system/party-agent.service.d
-    install -m 644 central-role.conf /etc/systemd/system/party-agent.service.d/
     sed "s/@USER@/$2/" party-web.service > /etc/systemd/system/party-web.service
     printf 'PARTY_SERVER=127.0.0.1\nPARTY_HOSTS="%s"\n' "$3" > /etc/party.env
     [ -f /etc/snapserver.conf.pre-party2 ] || cp /etc/snapserver.conf /etc/snapserver.conf.pre-party2
