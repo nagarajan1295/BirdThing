@@ -16,6 +16,10 @@ if [ "$ROLE" = server ]; then
     sed "s/@USER@/$2/" party-web.service > /etc/systemd/system/party-web.service
     printf 'PARTY_SERVER=127.0.0.1\nPARTY_HOSTS="%s"\n' "$3" > /etc/party.env
     [ -f /etc/snapserver.conf.pre-party2 ] || cp /etc/snapserver.conf /etc/snapserver.conf.pre-party2
+    # calibration clicks: party_web.py writes, fill.py reads
+    mkdir -p /var/lib/party
+    [ -p /var/lib/party/calib.fifo ] || mkfifo /var/lib/party/calib.fifo
+    chmod 666 /var/lib/party/calib.fifo
     install -m 644 snapserver.conf /etc/snapserver.conf
     systemctl daemon-reload
     systemctl enable party-web; systemctl restart party-web

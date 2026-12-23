@@ -20,7 +20,7 @@ Control page: `http://<mini>:1790`
 2. **Calibrate**: pause music, start a phone voice memo, tap *Calibrate*, stand by each speaker when told, upload the memo.
 3. AirPlay to **House Party**. Speakers connect by themselves and are released after 2 minutes of silence.
 
-Each speaker takes its turn with its own pitch on an exact 1 s click grid, so one recording is enough (`calib.py`;
+Each speaker takes two turns with its own pitch on an uneven 7 s click pattern, so one recording is enough (`calib.py`;
 run it directly for the self test). The recording is deleted after analysis.
 
 ## Install
@@ -41,5 +41,6 @@ The page and the agents (`:1791`) have no login. Keep them on the home network.
 ## Limits
 
 - Stock Alexa cannot send a phone's Bluetooth audio to a multi-room group, which is why this exists.
+- `fill.py` keeps the audio continuous through pauses, so the speakers never reopen their stream.
 - Bluetooth speakers drift by a few ms; calibrate again if two rooms start to echo.
 - Play/pause reacts after about 2 seconds. That is the buffer that keeps it clean.

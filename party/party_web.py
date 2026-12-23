@@ -16,7 +16,7 @@ FIFO = "/var/lib/party/calib.fifo"
 HERE = os.path.dirname(os.path.abspath(__file__))
 # "Room label=host" pairs; each runs party_agent.py on :1791
 HOSTS = dict(h.split("=", 1) for h in os.environ.get("PARTY_HOSTS", "Mac mini=127.0.0.1").split(","))
-MAIN_STREAM, CALIB_STREAM = "party", "calib"
+MAIN_STREAM = "party"     # the clicks go into this stream too (fill.py), so nothing reconnects
 
 JOB = {"busy": False, "message": "", "order": [], "latency": {}}
 
@@ -111,10 +111,6 @@ def run_test(mode):
             while time.time() - t0 < 60:
                 sent = feed(out, to_pcm(np.zeros(calib.RATE), rng), t0, sent)
                 _, clients = snap()
-                # keep moving every client that shows up onto the test stream
-                for cid in want:
-                    if cid in clients and clients[cid]["connected"]:
-                        rpc("Group.SetStream", {"id": clients[cid]["group"], "stream_id": CALIB_STREAM})
                 ready = [c for c in want if c in clients and clients[c]["connected"]]
                 if len(ready) == len(want) and time.time() - t0 > 6:
                     break
