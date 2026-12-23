@@ -171,9 +171,13 @@ def run_test(mode):
 
 
 def analyse_upload(data):
-    order = JOB["order"]
+    order, before = JOB["order"], JOB["latency"]
+    if not order:           # restarted since the run: same speakers, delays as they stand
+        _, clients = snap()
+        order = [c for c in expected_clients() if c in clients]
+        before = {c: clients[c]["config"]["latency"] for c in order}
     if not order:
-        raise RuntimeError("Run a calibration first, then upload its recording.")
+        raise RuntimeError("No speakers to calibrate.")
     # a seekable file: m4a from Voice Memos keeps its index at the end
     path = "/var/lib/party/recording.bin"
     with open(path, "wb") as f:
@@ -190,7 +194,7 @@ def analyse_upload(data):
     if not heard:
         raise RuntimeError("Could not pick out the clicks. Turn the speakers up or move closer, and try again.")
     off = calib.offsets(results)
-    new = {c: JOB["latency"][c] + o for c, o in zip(order, off) if o is not None}
+    new = {c: before[c] + o for c, o in zip(order, off) if o is not None}
     low = min(new.values())
     lines = []
     for c, r, o in zip(order, results, off):
