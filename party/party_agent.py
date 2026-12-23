@@ -20,7 +20,7 @@ import dbus
 CONF = "/opt/party/speakers.json"
 SERVER = os.environ.get("PARTY_SERVER", "127.0.0.1")
 RPC = f"http://{SERVER}:1780/jsonrpc"
-IDLE_S = 120
+IDLE_S = 600      # reconnecting can shift a speaker's own delay, so hold links between songs
 RETRY_S = 20
 PAUSE_UNITS = os.environ.get("PARTY_PAUSE", "").split()
 API_PORT = 1791
@@ -220,6 +220,23 @@ def forget(mac):
         save(data)
 
 
+def enable(mac, on):
+    with LOCK:
+        data = speakers()
+        if mac not in data:
+            return
+        data[mac]["enabled"] = on
+        save(data)
+    if not on:
+        systemctl("stop", unit(mac))
+        b = bus()
+        try:
+            device(b, mac).Disconnect()
+        except dbus.DBusException:
+            pass
+        b.close()
+
+
 def status():
     b = bus()
     objs = objects(b)
@@ -268,6 +285,8 @@ class Api(BaseHTTPRequestHandler):
                 if mac not in SCAN["found"]:
                     return self.reply(400, {"error": "scan first"})
                 pair(mac)
+            elif url.path == "/enable":
+                enable(mac, q.get("on") == "1")
             elif url.path == "/forget":
                 forget(mac)
             else:

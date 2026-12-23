@@ -250,8 +250,8 @@ class Web(BaseHTTPRequestHandler):
                         agent(host, "/scan?seconds=45", post=True)
                     except Exception:
                         pass
-            elif p in ("/api/pair", "/api/forget"):
-                agent(q["host"], f"/{p[5:]}?mac={q['mac']}", post=True, timeout=120)
+            elif p in ("/api/pair", "/api/forget", "/api/enable"):
+                agent(q["host"], f"/{p[5:]}?mac={q['mac']}&on={q.get('on', '')}", post=True, timeout=120)
             elif p == "/api/latency":
                 rpc("Client.SetLatency", {"id": q["id"], "latency": max(0, min(1500, int(q["ms"])))})
             elif p == "/api/volume":

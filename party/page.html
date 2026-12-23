@@ -70,11 +70,14 @@ function draw(st) {
   $('speakers').replaceChildren(...st.speakers.map(s => {
     const c = el('div', 'card');
     c.append(el('h2', '', s.name));
-    const status = !s.paired ? 'Needs pairing again' : s.playing ? 'Playing' : s.connected ? 'Connected' : 'Ready, connects when music starts';
+    const status = !s.enabled ? 'Left out of the party' : !s.paired ? 'Needs pairing again' : s.playing ? 'Playing' : s.connected ? 'Connected' : 'Ready, connects when music starts';
     c.append(el('div', s.playing ? 'ok' : 'dim', `${status} · driven by ${s.host}`));
     if (s.live) c.append(
       slider('Volume', s.volume, 100, '%', v => `/api/volume?id=${s.id}&pct=${v}`),
       slider('Delay correction (higher plays earlier)', s.latency, 800, ' ms', v => `/api/latency?id=${s.id}&ms=${v}`));
+    const t = el('button', '', s.enabled ? 'Leave out' : 'Include again');
+    t.onclick = () => act(`/api/enable?host=${encodeURIComponent(s.host)}&mac=${s.mac}&on=${s.enabled ? 0 : 1}`);
+    c.append(t);
     const f = el('button', 'plain', 'Forget this speaker');
     f.onclick = () => confirm(`Forget ${s.name}?`) && act(`/api/forget?host=${encodeURIComponent(s.host)}&mac=${s.mac}`);
     c.append(f);
