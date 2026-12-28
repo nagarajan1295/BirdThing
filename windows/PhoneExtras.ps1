@@ -141,7 +141,7 @@ function Show-ReplyWindow($n) {
   if ($script:Forms[$uid] -and -not $script:Forms[$uid].IsDisposed) { $script:Forms[$uid].Activate(); return }
   $id = Get-AppId $n
   $kind = switch ($id) {
-    'com.apple.MobileSMS' { 'sms' }
+    'com.apple.MobileSMS' { if ($script:CanSms) { 'sms' } else { 'read' } }
     'net.whatsapp.WhatsApp' { 'wa' }
     'net.whatsapp.WhatsAppSMB' { 'wa' }
     default { 'read' }
@@ -187,11 +187,7 @@ function Show-ReplyWindow($n) {
     'sms' {
       $btn.Text = 'Send'
       $state.address = Get-PhoneAddress
-      if (-not $state.address) {
-        $status.Text = 'Pair this PC with your iPhone to reply.'
-        $btn.Text = 'Bluetooth...'; $box.Enabled = $false; $to.Visible = $false
-        $state.kind = 'pair'
-      } elseif (-not $numbers.Count) { $status.Text = 'Not in contacts (group chats cannot be replied to). Type a number above.' }
+      if (-not $numbers.Count) { $status.Text = 'Not in contacts (group chats cannot be replied to). Type a number above.' }
       else { $status.Text = 'Enter sends, Shift+Enter adds a line.' }
     }
     'wa' {
@@ -227,7 +223,6 @@ function Invoke-Reply($f) {
   if (-not $t.btn.Enabled) { return }
   $text = $t.box.Text.Trim()
   switch ($t.state.kind) {
-    'pair' { Start-Process 'ms-settings:bluetooth' }
     'read' { if ($t.state.app -eq 'com.google.Gmail') { Start-Process 'https://mail.google.com/' }; $f.Close() }
     'wa' {
       if (-not $text) { return }

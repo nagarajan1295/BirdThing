@@ -139,10 +139,8 @@ installed beyond Windows itself.
 Each notification carries its app's icon (fetched from Apple's public app
 lookup by bundle id, so those ids go to Apple once). Click one to reply:
 
-- **iMessage / SMS** are sent through the iPhone over Bluetooth MAP, connecting
-  only while sending. Pair the PC with the iPhone, then on the phone enable
-  *Show Message Notifications* and *Sync Contacts* for it, and keep Phone Link
-  off. No group chats or attachments.
+- **iMessage / SMS** are view-only unless the PC is itself paired with the
+  iPhone; then they are sent over Bluetooth MAP (no group chats or attachments).
 - **WhatsApp** opens WhatsApp with your text filled in; you press Enter there.
 
 ```powershell

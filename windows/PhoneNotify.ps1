@@ -117,7 +117,7 @@ function Show-Toast($n, [bool]$quiet) {
   $open = "birdnotify:open?uid=$($n.uid)"
   $attr = " activationType=`"protocol`" launch=`"$open`""; $extra = ''
   $icon = ([Uri](Get-AppIcon $n)).AbsoluteUri
-  if (-not $n.call -and (Get-AppId $n) -match '^(com\.apple\.MobileSMS|net\.whatsapp\.)') {
+  if (-not $n.call -and (Get-AppId $n) -match $(if ($script:CanSms) { '^(com\.apple\.MobileSMS|net\.whatsapp\.)' } else { '^net\.whatsapp\.' })) {
     $extra = "<actions><action content=`"Reply`" activationType=`"protocol`" arguments=`"$open`"/></actions>"
   }
   if ($n.call) {
@@ -305,6 +305,8 @@ $quick.add_Tick({
 })
 $quick.Start()
 Write-Log "started, gateway $Gateway"
+# SMS replies exist only if this PC happens to be paired with the iPhone
+$script:CanSms = [bool](Get-PhoneAddress)
 try { Update-Feed } catch { Write-Log "poll error: $_" }
 [Windows.Forms.Application]::Run()
 $mutex.ReleaseMutex()
