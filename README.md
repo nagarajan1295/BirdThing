@@ -129,6 +129,17 @@ Tuned for fast, precise IDs (BirdNET is from the same Cornell lab behind Merlin)
 See [docs/SETUP.md](docs/SETUP.md) for exact commands, and [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
 for how every piece fits together.
 
+## iPhone notifications on a Windows PC
+
+[`windows/PhoneNotify.ps1`](windows/PhoneNotify.ps1) is a tray app that reads the
+ANCS gateway's LAN feed and raises native Windows notifications, including
+ringing incoming-call banners. The PC needs no Bluetooth pairing and nothing
+installed beyond Windows itself.
+
+```powershell
+powershell -ExecutionPolicy Bypass -File windows\PhoneNotify.ps1 -Install -Gateway http://<gateway-ip>:8099
+```
+
 ## Repo layout
 
 ```
