@@ -1,6 +1,7 @@
 # iPhone notifications on a Windows PC, via the BirdThing ANCS gateway.
-# No Bluetooth on the PC: the gateway (see ../ancs) holds the link to the phone,
-# this tray app reads its LAN feed and raises native Windows notifications.
+# Notifications need no Bluetooth on the PC: the gateway (see ../ancs) holds the
+# link to the phone and this tray app reads its LAN feed. Replying to iMessage/SMS
+# does need the PC paired with the iPhone (used only while sending).
 # Needs only what ships with Windows 10/11 (Windows PowerShell 5.1).
 #
 #   -Install     start at logon (Startup shortcut) and launch now
@@ -8,8 +9,20 @@
 param(
   [string]$Gateway = 'http://192.168.1.250:8099',
   [switch]$Install,
-  [switch]$Uninstall
+  [switch]$Uninstall,
+  [string]$Activate
 )
+
+# a click on a notification lands here (birdnotify: protocol): just hand the id
+# to the running tray app and leave. Nothing else from the URL is used.
+if ($Activate) {
+  if ($Activate -match 'uid=(\d{1,19})') {
+    $dir = Join-Path $env:LOCALAPPDATA 'BirdThingNotify\open'
+    New-Item -ItemType Directory -Force $dir | Out-Null
+    New-Item -ItemType File -Force (Join-Path $dir $Matches[1]) | Out-Null
+  }
+  return
+}
 
 $AppId    = 'BirdThing.PhoneNotify'
 $Link     = Join-Path ([Environment]::GetFolderPath('Startup')) 'iPhone Notifications.lnk'
@@ -44,10 +57,20 @@ function Write-Log($msg) {
   Add-Content $LogFile "$(Get-Date -Format s) $msg" -Encoding UTF8
 }
 
-# the name Windows shows on the notifications
+. (Join-Path $PSScriptRoot 'PhoneExtras.ps1')
+
+# clicking a notification runs this script again with -Activate
+$proto = 'HKCU:\Software\Classes\birdnotify'
+New-Item "$proto\shell\open\command" -Force | Out-Null
+Set-ItemProperty $proto -Name '(default)' -Value 'URL:iPhone notification'
+Set-ItemProperty $proto -Name 'URL Protocol' -Value ''
+Set-ItemProperty "$proto\shell\open\command" -Name '(default)' -Value "`"$env:SystemRoot\System32\conhost.exe`" --headless powershell.exe -NoProfile -ExecutionPolicy Bypass -File `"$PSCommandPath`" -Activate `"%1`""
+
+# the name and icon Windows shows on the notifications
 $reg = "HKCU:\Software\Classes\AppUserModelId\$AppId"
 if (-not (Test-Path $reg)) { New-Item $reg -Force | Out-Null }
 Set-ItemProperty $reg -Name DisplayName -Value 'iPhone'
+Set-ItemProperty $reg -Name IconUri -Value $PhoneIcon
 $Notifier = [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier($AppId)
 
 # --- settings and the already-shown list -----------------------------------
@@ -91,16 +114,22 @@ function Show-Toast($n, [bool]$quiet) {
   $who = if ($n.title) { $n.title } elseif ($n.app) { $n.app } else { 'Notification' }
   $body = if ($Set.text) { if ($n.message) { $n.message } else { $n.subtitle } } else { '' }
   $from = if ($n.call) { 'Incoming call' } else { $n.app }
-  $attr = ''; $extra = ''
+  $open = "birdnotify:open?uid=$($n.uid)"
+  $attr = " activationType=`"protocol`" launch=`"$open`""; $extra = ''
+  $icon = ([Uri](Get-AppIcon $n)).AbsoluteUri
+  if (-not $n.call -and (Get-AppId $n) -match '^(com\.apple\.MobileSMS|net\.whatsapp\.)') {
+    $extra = "<actions><action content=`"Reply`" activationType=`"protocol`" arguments=`"$open`"/></actions>"
+  }
   if ($n.call) {
     # stays on screen and rings until the call ends or it is dismissed
-    $attr = ' scenario="incomingCall"'
+    $attr += ' scenario="incomingCall"'
     $extra = '<audio src="ms-winsoundevent:Notification.Looping.Call" loop="true"/>' +
              '<actions><action activationType="system" arguments="dismiss" content="Dismiss"/></actions>'
     if (-not $body) { $body = 'Answer on your iPhone' }
   }
   $xml = New-Object Windows.Data.Xml.Dom.XmlDocument
   $xml.LoadXml("<toast$attr><visual><binding template=`"ToastGeneric`">" +
+    "<image placement=`"appLogoOverride`" src=`"$(ConvertTo-XmlText $icon)`"/>" +
     "<text>$(ConvertTo-XmlText $who)</text><text>$(ConvertTo-XmlText $body)</text>" +
     "<text placement=`"attribution`">$(ConvertTo-XmlText $from)</text>" +
     "</binding></visual>$extra</toast>")
@@ -141,6 +170,7 @@ $miRecent = $Menu.Items.Add('Recent')
 $miPop = $Menu.Items.Add('Show pop-ups'); $miPop.Checked = $Set.popups
 $miText = $Menu.Items.Add('Show message text'); $miText.Checked = $Set.text
 $miClear = $Menu.Items.Add('Clear on all screens')
+$miSync = $Menu.Items.Add('Refresh contacts')
 $miTest = $Menu.Items.Add('Send test notification')
 $miBoot = $Menu.Items.Add('Start with Windows'); $miBoot.Checked = Test-Path $Link
 [void]$Menu.Items.Add('-')
@@ -163,12 +193,14 @@ $miBoot.add_Click({
   }
   $miBoot.Checked = Test-Path $Link
 })
+$miSync.add_Click({ Start-ContactSync })
 $miExit.add_Click({ $Tray.Visible = $false; [Windows.Forms.Application]::Exit() })
 
 # --- poll loop --------------------------------------------------------------
 $script:Fails = 0
 $script:Skip = 0
 $script:Calls = @{}
+$script:Items = @{}
 $script:RecentKey = ''
 $script:State = ''
 
@@ -201,6 +233,7 @@ function Update-Feed {
   foreach ($n in $items) {
     if ($null -eq $n) { continue }
     $id = [string]$n.uid
+    $script:Items[$id] = $n
     $gone = ($n.active -eq $false) -or $n.dismissed_ts
     if (-not $Seen.ContainsKey($id)) {
       # attributes (sender, text) arrive a moment after the event itself
@@ -241,9 +274,8 @@ function Update-Feed {
       $line = $line -replace '\s+', ' ' -replace '&', '&&'
       if ($line.Length -gt 90) { $line = $line.Substring(0, 87) + '...' }
       $mi = $miRecent.DropDownItems.Add($line)
-      $mi.ToolTipText = "Click to copy"
-      $mi.Tag = "$($n.title)`n$($n.message)"
-      $mi.add_Click({ param($src) [Windows.Forms.Clipboard]::SetText([string]$src.Tag) })
+      $mi.Tag = $n
+      $mi.add_Click({ param($src) Show-ReplyWindow $src.Tag })
     }
     if (-not $recent.Count) { $miRecent.DropDownItems.Add('Nothing yet').Enabled = $false }
   }
@@ -253,6 +285,25 @@ $timer = New-Object Windows.Forms.Timer
 $timer.Interval = 2500
 $timer.add_Tick({ try { Update-Feed } catch { Write-Log "poll error: $_" } })
 $timer.Start()
+Import-ContactCache
+$OpenDir = Join-Path $DataDir 'open'
+New-Item -ItemType Directory -Force $OpenDir | Out-Null
+$script:NextSync = Get-Date
+$quick = New-Object Windows.Forms.Timer
+$quick.Interval = 300
+$quick.add_Tick({
+  try {
+    foreach ($file in @(Get-ChildItem $OpenDir -File)) {
+      $id = $file.Name
+      Remove-Item $file.FullName
+      if ($script:Items.ContainsKey($id)) { Show-ReplyWindow $script:Items[$id] }
+    }
+    Complete-Sends
+    Complete-ContactSync
+    if ((Get-Date) -ge $script:NextSync) { $script:NextSync = (Get-Date).AddHours(6); Start-ContactSync }
+  } catch { Write-Log "ui error: $_" }
+})
+$quick.Start()
 Write-Log "started, gateway $Gateway"
 try { Update-Feed } catch { Write-Log "poll error: $_" }
 [Windows.Forms.Application]::Run()
