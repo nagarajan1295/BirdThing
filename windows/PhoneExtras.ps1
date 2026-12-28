@@ -124,14 +124,6 @@ function Find-Numbers($title) {
   @()
 }
 
-# WhatsApp wants the full international number, digits only
-function ConvertTo-WaNumber($number) {
-  $d = $number -replace '[^\d+]', ''
-  if ($d.StartsWith('+')) { return $d.Substring(1) }
-  if ($d.Length -eq 10) { return "1$d" }
-  $d
-}
-
 # --- reply window ------------------------------------------------------------
 $script:Sends = New-Object Collections.ArrayList
 $script:Forms = @{}
@@ -142,8 +134,6 @@ function Show-ReplyWindow($n) {
   $id = Get-AppId $n
   $kind = switch ($id) {
     'com.apple.MobileSMS' { if ($script:CanSms) { 'sms' } else { 'read' } }
-    'net.whatsapp.WhatsApp' { 'wa' }
-    'net.whatsapp.WhatsAppSMB' { 'wa' }
     default { 'read' }
   }
 
@@ -190,15 +180,9 @@ function Show-ReplyWindow($n) {
       if (-not $numbers.Count) { $status.Text = 'Not in contacts (group chats cannot be replied to). Type a number above.' }
       else { $status.Text = 'Enter sends, Shift+Enter adds a line.' }
     }
-    'wa' {
-      $btn.Text = 'Open'
-      $to.Visible = $numbers.Count -gt 1
-      $status.Text = if ($numbers.Count) { 'Opens WhatsApp with your text. Press Enter there to send.' }
-                     else { 'Opens WhatsApp with your text. Pick the chat there.' }
-    }
     default {
       $to.Visible = $false; $box.Visible = $false
-      $btn.Text = if ($id -eq 'com.google.Gmail') { 'Open Gmail' } else { 'Close' }
+      $btn.Text = 'Close'
     }
   }
 
@@ -223,16 +207,7 @@ function Invoke-Reply($f) {
   if (-not $t.btn.Enabled) { return }
   $text = $t.box.Text.Trim()
   switch ($t.state.kind) {
-    'read' { if ($t.state.app -eq 'com.google.Gmail') { Start-Process 'https://mail.google.com/' }; $f.Close() }
-    'wa' {
-      if (-not $text) { return }
-      $query = "text=$([Uri]::EscapeDataString($text))"
-      if ($t.to.Text) { $query = "phone=$(ConvertTo-WaNumber $t.to.Text)&$query" }
-      [Windows.Forms.Clipboard]::SetText($text)
-      $url = if (Test-Path 'Registry::HKEY_CLASSES_ROOT\whatsapp') { "whatsapp://send?$query" } else { "https://web.whatsapp.com/send?$query" }
-      Start-Process $url
-      $f.Close()
-    }
+    'read' { $f.Close() }
     'sms' {
       $number = $t.to.Text.Trim()
       if (-not $text) { return }

@@ -137,11 +137,11 @@ ringing incoming-call banners. The PC needs no Bluetooth pairing and nothing
 installed beyond Windows itself.
 
 Each notification carries its app's icon (fetched from Apple's public app
-lookup by bundle id, so those ids go to Apple once). Click one to reply:
+lookup by bundle id, so those ids go to Apple once). Click one to read it.
 
-- **iMessage / SMS** are view-only unless the PC is itself paired with the
-  iPhone; then they are sent over Bluetooth MAP (no group chats or attachments).
-- **WhatsApp** opens WhatsApp with your text filled in; you press Enter there.
+iMessage / SMS can be answered only if the PC is itself paired with the iPhone
+(sent over Bluetooth MAP, no group chats or attachments). Other apps, WhatsApp
+included, are view-only: the app never opens a website or another app.
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File windows\PhoneNotify.ps1 -Install -Gateway http://<gateway-ip>:8099
